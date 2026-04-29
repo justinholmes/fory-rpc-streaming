@@ -10,7 +10,7 @@ repository = "https://github.com/justinholmes/fory-rpc-streaming"
 fory = "0.17"
 fory-core = "0.17"
 tarpc = { version = "0.37", features = ["serde1"] }
-tarpc-fory = { path = "../tarpc-fory" }
+tarpc-fory = "0.1"
 serde = { version = "1", features = ["derive"] }
 bytes = "1"
 thiserror = "2"
