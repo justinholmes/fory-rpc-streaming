@@ -1,6 +1,6 @@
 [package]
 name = "fory-rpc-streaming"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "Streaming RPC protocol for tarpc-fory — server, client, and bidirectional streaming"
