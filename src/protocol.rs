@@ -32,7 +32,7 @@ use std::io;
 use fory::{Error, ForyDefault, ReadContext, Serializer, TypeResolver, WriteContext};
 use fory_core::types::RefMode;
 
-use tarpc_fory::envelope::{error_kind_to_u32, fory_wire_id, u32_to_error_kind};
+use tarpc_fory::envelope::{error_kind_to_u32, u32_to_error_kind};
 
 // ---------------------------------------------------------------------------
 // StreamError
@@ -42,7 +42,7 @@ use tarpc_fory::envelope::{error_kind_to_u32, fory_wire_id, u32_to_error_kind};
 ///
 /// The `kind` field mirrors tarpc's `ServerError` encoding — see
 /// [`tarpc_fory::envelope`] module docs for the full `io::ErrorKind` ↔ u32 table.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error)]
 #[error("{detail}")]
 pub struct StreamError {
     /// Error kind discriminant (mirrors tarpc::ServerError encoding).
@@ -106,7 +106,7 @@ impl Serializer for StreamError {
 // ---------------------------------------------------------------------------
 
 /// Client → Server streaming messages.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamClientMessage<T> {
     /// Opens a new stream. Carries the initial request payload + context.
     Open {
@@ -241,7 +241,7 @@ impl<T: Serializer + ForyDefault + 'static> Serializer for StreamClientMessage<T
 // ---------------------------------------------------------------------------
 
 /// Server → Client streaming messages.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamServerMessage<T> {
     /// Server sends a data frame (one item in the output stream).
     Data {
@@ -330,7 +330,13 @@ impl<T: Serializer + ForyDefault + 'static> Serializer for StreamServerMessage<T
 ///
 /// Uses `register_serializer` (EXT type path) to avoid `TYPE_ID_COUNTER`
 /// collisions between crates. IDs are derived from fully-qualified type names
-/// via [`fory_wire_id`] (FNV-1a hash with high bit set).
+/// via [`runtime_wire_id`] (FNV-1a hash with high bit set).
+///
+/// Unlike the compile-time [`fory_wire_id`] const fn, the generic types include
+/// `std::any::type_name::<T>()` in their hash so that
+/// `StreamClientMessage<String>` and `StreamClientMessage<Vec<u8>>` receive
+/// **distinct** wire IDs — preventing registration collisions when multiple
+/// `T` types share the same `Fory` instance.
 ///
 /// Call once per `T` before serializing or deserializing stream messages:
 ///
@@ -339,26 +345,49 @@ impl<T: Serializer + ForyDefault + 'static> Serializer for StreamServerMessage<T
 /// register_stream_types::<String>(&mut fory).unwrap();
 /// ```
 ///
-/// Note: `StreamError` uses a fixed ID (no `T` parameter) — it is safe to call
-/// `register_stream_types` for multiple `T`s in the same `Fory` instance as
-/// long as the `T` type IDs differ (the `StreamClientMessage<T>` and
-/// `StreamServerMessage<T>` IDs include the type name so they are per-`T`).
-///
-/// If you need multiple `T` types in the same `Fory` instance, assign distinct
-/// IDs by calling [`fory::Fory::register_serializer`] directly rather than
-/// using this helper.
+/// `StreamError` is non-generic and gets a fixed ID.  If `register_stream_types`
+/// is called for multiple `T`s in the same `Fory` instance, the `StreamError`
+/// registration is attempted each time; duplicate registrations of the same
+/// type at the same ID are a no-op.
 pub fn register_stream_types<T>(fory: &mut fory::Fory) -> Result<(), fory::Error>
 where
     T: Serializer + ForyDefault + Send + 'static,
 {
-    fory.register_serializer::<StreamError>(fory_wire_id(
-        "fory_rpc_streaming::StreamError",
-    ))?;
-    fory.register_serializer::<StreamClientMessage<T>>(fory_wire_id(
-        "fory_rpc_streaming::StreamClientMessage",
-    ))?;
-    fory.register_serializer::<StreamServerMessage<T>>(fory_wire_id(
-        "fory_rpc_streaming::StreamServerMessage",
-    ))?;
+    let t_name = std::any::type_name::<T>();
+
+    // StreamError is non-generic — fixed ID, safe to register multiple times.
+    let error_id = runtime_wire_id("fory_rpc_streaming::StreamError");
+    // Generic types include T's name so each monomorphisation gets a unique ID.
+    let client_id = runtime_wire_id(&format!(
+        "fory_rpc_streaming::StreamClientMessage<{}>",
+        t_name
+    ));
+    let server_id = runtime_wire_id(&format!(
+        "fory_rpc_streaming::StreamServerMessage<{}>",
+        t_name
+    ));
+
+    // Ignore duplicate-registration errors for StreamError (same type, same ID).
+    let _ = fory.register_serializer::<StreamError>(error_id);
+    fory.register_serializer::<StreamClientMessage<T>>(client_id)?;
+    fory.register_serializer::<StreamServerMessage<T>>(server_id)?;
     Ok(())
+}
+
+/// Compute a wire type ID from a fully-qualified type name at **runtime**.
+///
+/// Uses FNV-1a (32-bit) with the high bit forced to 1, matching the algorithm
+/// used by [`tarpc_fory::envelope::fory_wire_id`] for compile-time IDs.
+/// Generic types must include the type argument in `name` (e.g.
+/// `"fory_rpc_streaming::StreamClientMessage<String>"`) to avoid collisions
+/// across monomorphisations.
+pub fn runtime_wire_id(name: &str) -> u32 {
+    const FNV_PRIME: u32 = 16_777_619;
+    const FNV_OFFSET: u32 = 2_166_136_261;
+    let mut hash = FNV_OFFSET;
+    for b in name.bytes() {
+        hash ^= b as u32;
+        hash = hash.wrapping_mul(FNV_PRIME);
+    }
+    hash | 0x8000_0000
 }

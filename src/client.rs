@@ -74,18 +74,26 @@ pub struct ServerStreamHandle<T> {
 // ---------------------------------------------------------------------------
 
 /// Outcome of a single [`StreamClient::route`] call.
+///
+/// When routing fails without consuming the message (see `BufferFull` and
+/// `UnknownStream`), the original message is returned so the caller can retry
+/// or discard it without silent data loss.
 #[derive(Debug, PartialEq, Eq)]
-pub enum RouteResult {
+pub enum RouteResult<T> {
     /// Message was successfully delivered to the caller's channel.
     Routed,
     /// [`StreamServerMessage::End`] received — stream removed from active map.
     StreamEnded(u64),
     /// [`StreamServerMessage::Error`] received — error sent and stream removed.
     StreamErrored(u64),
-    /// Message arrived for an unknown `stream_id`.
-    UnknownStream(u64),
+    /// Message arrived for an unknown `stream_id`.  The original message is
+    /// returned so the caller can log or retry.
+    UnknownStream(u64, StreamServerMessage<T>),
     /// The caller's receiver was already dropped — stream cleaned up.
     ChannelClosed(u64),
+    /// The caller's mpsc channel is full.  The unconsumed message is returned
+    /// so the caller can apply backpressure and retry later without data loss.
+    BufferFull(u64, StreamServerMessage<T>),
 }
 
 // ---------------------------------------------------------------------------
@@ -158,29 +166,40 @@ impl<T: Send + 'static> StreamClient<T> {
     /// Route an incoming [`StreamServerMessage`] to the correct caller channel.
     ///
     /// This method is **synchronous** — it uses `try_send` internally and never
-    /// blocks.  If the caller's mpsc receiver is full, the item is dropped and
-    /// [`RouteResult::ChannelClosed`] is **not** returned (full ≠ closed); the
-    /// current design does not model back-pressure on the client receive side
-    /// because the transport layer (Phase S5) owns flow control.  If the
-    /// receiver has been dropped, [`RouteResult::ChannelClosed`] is returned and
-    /// the stream is removed from the active map.
-    pub fn route(&mut self, msg: StreamServerMessage<T>) -> RouteResult {
+    /// blocks.  If the caller's mpsc receiver is full, [`RouteResult::BufferFull`]
+    /// is returned with the **unconsumed message** so the caller can retry later
+    /// without data loss.  The caller (transport reader) should stop polling the
+    /// transport until the channel drains (TCP backpressure, Phase S5).
+    ///
+    /// If the receiver has been dropped, [`RouteResult::ChannelClosed`] is
+    /// returned and the stream is removed from the active map.
+    pub fn route(&mut self, msg: StreamServerMessage<T>) -> RouteResult<T> {
         match msg {
             StreamServerMessage::Data { stream_id, message } => {
                 match self.active.get(&stream_id) {
-                    None => RouteResult::UnknownStream(stream_id),
+                    None => RouteResult::UnknownStream(
+                        stream_id,
+                        StreamServerMessage::Data { stream_id, message },
+                    ),
                     Some(StreamResponseSender::Multi(tx)) => {
                         match tx.try_send(Ok(message)) {
                             Ok(()) => RouteResult::Routed,
-                            Err(mpsc::error::TrySendError::Closed(_)) => {
+                            Err(mpsc::error::TrySendError::Closed(item)) => {
                                 self.active.remove(&stream_id);
+                                // item is Ok(message) — reconstruct for symmetry, but
+                                // since the channel is closed we just report closed.
+                                drop(item);
                                 RouteResult::ChannelClosed(stream_id)
                             }
-                            Err(mpsc::error::TrySendError::Full(_)) => {
-                                // Channel is full but still open — item is dropped.
-                                // The caller (transport reader) should apply
-                                // back-pressure at the TCP level (Phase S5).
-                                RouteResult::Routed
+                            Err(mpsc::error::TrySendError::Full(item)) => {
+                                // Channel is full but still open.  Return the
+                                // unconsumed message so the caller can retry later.
+                                // item is the Ok(message) we tried to send — unwrap it.
+                                let message = item.unwrap();
+                                RouteResult::BufferFull(
+                                    stream_id,
+                                    StreamServerMessage::Data { stream_id, message },
+                                )
                             }
                         }
                     }
@@ -193,13 +212,19 @@ impl<T: Send + 'static> StreamClient<T> {
                     // after draining buffered items — no explicit signal needed.
                     RouteResult::StreamEnded(stream_id)
                 } else {
-                    RouteResult::UnknownStream(stream_id)
+                    RouteResult::UnknownStream(
+                        stream_id,
+                        StreamServerMessage::End { stream_id },
+                    )
                 }
             }
 
             StreamServerMessage::Error { stream_id, error } => {
                 match self.active.remove(&stream_id) {
-                    None => RouteResult::UnknownStream(stream_id),
+                    None => RouteResult::UnknownStream(
+                        stream_id,
+                        StreamServerMessage::Error { stream_id, error },
+                    ),
                     Some(StreamResponseSender::Multi(tx)) => {
                         // Best-effort: send the error into the channel.  If the
                         // receiver is already gone we silently discard it.
@@ -357,21 +382,23 @@ mod tests {
     #[test]
     fn unknown_stream_returns_error_on_data() {
         let mut client = StreamClient::<String>::new(300);
+        let msg = StreamServerMessage::Data {
+            stream_id: 999,
+            message: "x".to_string(),
+        };
         assert_eq!(
-            client.route(StreamServerMessage::Data {
-                stream_id: 999,
-                message: "x".to_string()
-            }),
-            RouteResult::UnknownStream(999)
+            client.route(msg.clone()),
+            RouteResult::UnknownStream(999, msg),
         );
     }
 
     #[test]
     fn unknown_stream_returns_error_on_end() {
         let mut client = StreamClient::<String>::new(300);
+        let msg = StreamServerMessage::End { stream_id: 999 };
         assert_eq!(
-            client.route(StreamServerMessage::End { stream_id: 999 }),
-            RouteResult::UnknownStream(999)
+            client.route(msg.clone()),
+            RouteResult::UnknownStream(999, msg),
         );
     }
 
@@ -379,12 +406,13 @@ mod tests {
     fn unknown_stream_returns_error_on_error() {
         let mut client = StreamClient::<String>::new(300);
         let err = StreamError::new(std::io::ErrorKind::Other, "oops");
+        let msg = StreamServerMessage::Error {
+            stream_id: 999,
+            error: err,
+        };
         assert_eq!(
-            client.route(StreamServerMessage::Error {
-                stream_id: 999,
-                error: err
-            }),
-            RouteResult::UnknownStream(999)
+            client.route(msg.clone()),
+            RouteResult::UnknownStream(999, msg),
         );
     }
 
@@ -479,6 +507,46 @@ mod tests {
             // Channel closed after End.
             assert!(handle.responses.try_recv().is_err());
         }
+    }
+
+    // ------------------------------------------------------------------
+    // route — BufferFull returns unconsumed message
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn buffer_full_returns_unconsumed_message() {
+        // Open a stream with capacity 2 so we can fill it without async.
+        let mut client = StreamClient::<String>::new(700);
+        let (stream_id, _handle) = client.open_server_stream(2);
+
+        // Fill the channel to capacity.
+        assert_eq!(
+            client.route(StreamServerMessage::Data {
+                stream_id,
+                message: "a".to_string()
+            }),
+            RouteResult::Routed
+        );
+        assert_eq!(
+            client.route(StreamServerMessage::Data {
+                stream_id,
+                message: "b".to_string()
+            }),
+            RouteResult::Routed
+        );
+
+        // Third item: channel is full — message must be returned, NOT dropped.
+        let overflow_msg = StreamServerMessage::Data {
+            stream_id,
+            message: "c".to_string(),
+        };
+        assert_eq!(
+            client.route(overflow_msg.clone()),
+            RouteResult::BufferFull(stream_id, overflow_msg),
+        );
+
+        // Stream must still be active (BufferFull does not remove the stream).
+        assert!(client.is_active(stream_id));
     }
 
     // ------------------------------------------------------------------

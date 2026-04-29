@@ -29,6 +29,11 @@
 //! |------------------------|----------------------------|----------------------------|
 //! | [`StreamingServerCodec`] | [`InboundServerMessage`]  | [`OutboundServerMessage`]  |
 //! | [`StreamingClientCodec`] | [`InboundClientMessage`]  | [`OutboundClientMessage`]  |
+//!
+//! **Wire compatibility:** `StreamingServerCodec`/`StreamingClientCodec` are NOT
+//! wire-compatible with `tarpc_fory::zerocopy::ServerZeroCopyCodec`/`ClientZeroCopyCodec`.
+//! Both sides of a connection must use the same codec family. The `msg_class` prefix byte
+//! (position 0 of the inner frame) is not present in the non-streaming codec.
 
 use std::{io, marker::PhantomData, sync::Arc};
 

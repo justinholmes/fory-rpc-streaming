@@ -92,17 +92,21 @@ fn bidi_stream_receives_items() {
 #[test]
 fn unknown_stream_returns_error() {
     let mut client = StreamClient::<String>::new(400);
+    // UnknownStream now returns the unconsumed message — match by pattern.
+    let msg_data = data_msg(999, "x");
     assert_eq!(
-        client.route(data_msg(999, "x")),
-        RouteResult::UnknownStream(999)
+        client.route(msg_data.clone()),
+        RouteResult::UnknownStream(999, msg_data),
     );
+    let msg_end = end_msg(999);
     assert_eq!(
-        client.route(end_msg(999)),
-        RouteResult::UnknownStream(999)
+        client.route(msg_end.clone()),
+        RouteResult::UnknownStream(999, msg_end),
     );
+    let msg_err = error_msg(999, "oops");
     assert_eq!(
-        client.route(error_msg(999, "oops")),
-        RouteResult::UnknownStream(999)
+        client.route(msg_err.clone()),
+        RouteResult::UnknownStream(999, msg_err),
     );
 }
 
@@ -163,10 +167,11 @@ fn alloc_id_does_not_register_stream() {
     let id = client.alloc_id();
     assert!(!client.is_active(id));
     assert_eq!(client.active_count(), 0);
-    // Routing to that id is unknown.
+    // Routing to that id is unknown — message is returned unconsumed.
+    let msg = data_msg(id, "x");
     assert_eq!(
-        client.route(data_msg(id, "x")),
-        RouteResult::UnknownStream(id)
+        client.route(msg.clone()),
+        RouteResult::UnknownStream(id, msg),
     );
 }
 
