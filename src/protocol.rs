@@ -42,7 +42,7 @@ use tarpc_fory::envelope::{error_kind_to_u32, fory_wire_id, u32_to_error_kind};
 ///
 /// The `kind` field mirrors tarpc's `ServerError` encoding — see
 /// [`tarpc_fory::envelope`] module docs for the full `io::ErrorKind` ↔ u32 table.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, thiserror::Error)]
 #[error("{detail}")]
 pub struct StreamError {
     /// Error kind discriminant (mirrors tarpc::ServerError encoding).

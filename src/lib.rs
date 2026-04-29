@@ -25,9 +25,11 @@
 //! let decoded: StreamClientMessage<MyMessageType> = fory.deserialize(&bytes).unwrap();
 //! ```
 
+pub mod client;
 pub mod protocol;
 pub mod server;
 
+pub use client::{RouteResult, ServerStreamHandle, StreamClient};
 pub use protocol::{register_stream_types, StreamClientMessage, StreamError, StreamServerMessage};
 pub use server::{
     DispatchResult, StreamDispatcher, StreamHandle, StreamOpenInfo, DEFAULT_BUFFER,
