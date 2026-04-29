@@ -26,10 +26,17 @@
 //! ```
 
 pub mod client;
+pub mod codec;
 pub mod protocol;
 pub mod server;
 
 pub use client::{RouteResult, ServerStreamHandle, StreamClient};
+pub use codec::{
+    InboundClientMessage, InboundServerMessage, OutboundClientMessage, OutboundServerMessage,
+    StreamingClientCodec, StreamingServerCodec,
+    MSG_CLASS_STREAM_CLIENT, MSG_CLASS_STREAM_SERVER,
+    MSG_CLASS_UNARY_CLIENT, MSG_CLASS_UNARY_SERVER,
+};
 pub use protocol::{register_stream_types, StreamClientMessage, StreamError, StreamServerMessage};
 pub use server::{
     DispatchResult, StreamDispatcher, StreamHandle, StreamOpenInfo, DEFAULT_BUFFER,
