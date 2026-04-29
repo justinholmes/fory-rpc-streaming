@@ -1,0 +1,19 @@
+[package]
+name = "fory-rpc-streaming"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Streaming RPC protocol for tarpc-fory — server, client, and bidirectional streaming"
+repository = "https://github.com/justinholmes/fory-rpc-streaming"
+
+[dependencies]
+fory = "0.17"
+fory-core = "0.17"
+tarpc = { version = "0.37", features = ["serde1"] }
+tarpc-fory = { path = "../tarpc-fory" }
+serde = { version = "1", features = ["derive"] }
+bytes = "1"
+thiserror = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full"] }

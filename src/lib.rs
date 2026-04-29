@@ -1,0 +1,30 @@
+//! Streaming RPC protocol for tarpc-fory.
+//!
+//! Provides server streaming, client streaming, and bidirectional streaming
+//! on top of tarpc-fory's zero-copy transport.
+//!
+//! # Quick start
+//!
+//! ```rust,ignore
+//! use fory::Fory;
+//! use fory_rpc_streaming::{register_stream_types, StreamClientMessage, StreamServerMessage};
+//!
+//! let mut fory = Fory::default();
+//! register_stream_types::<MyMessageType>(&mut fory).unwrap();
+//!
+//! let msg = StreamClientMessage::Open {
+//!     stream_id: 1,
+//!     method_id: 0xCAFE,
+//!     deadline_ns: 5_000_000_000,
+//!     trace_id: 0,
+//!     span_id: 0,
+//!     sampling: 0,
+//!     message: MyMessageType::default(),
+//! };
+//! let bytes = fory.serialize(&msg).unwrap();
+//! let decoded: StreamClientMessage<MyMessageType> = fory.deserialize(&bytes).unwrap();
+//! ```
+
+pub mod protocol;
+
+pub use protocol::{register_stream_types, StreamClientMessage, StreamError, StreamServerMessage};
