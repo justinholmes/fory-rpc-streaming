@@ -26,5 +26,9 @@
 //! ```
 
 pub mod protocol;
+pub mod server;
 
 pub use protocol::{register_stream_types, StreamClientMessage, StreamError, StreamServerMessage};
+pub use server::{
+    DispatchResult, StreamDispatcher, StreamHandle, StreamOpenInfo, DEFAULT_BUFFER,
+};
